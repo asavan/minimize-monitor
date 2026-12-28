@@ -1,8 +1,13 @@
+param(
+    [int]$Scale = 1
+)
+
 Add-Type -AssemblyName System.Drawing
 
 $outputPng = Join-Path $PSScriptRoot "app_icon.png"
 
-$bmp = New-Object System.Drawing.Bitmap(32, 32)
+$size = 32 * $Scale
+$bmp = New-Object System.Drawing.Bitmap($size, $size)
 $g = [System.Drawing.Graphics]::FromImage($bmp)
 
 try {
@@ -10,7 +15,10 @@ try {
     $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
     $g.Clear([System.Drawing.Color]::Transparent)
 
-    # Синий скруглённый фон (оригинальный размер 32x32)
+    # Масштабируем всю систему координат и толщину линий одним вызовом
+    $g.ScaleTransform($Scale, $Scale)
+
+    # Синий скруглённый фон (в базовых координатах 32x32)
     $bgBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(0, 120, 215))
     $gp = New-Object System.Drawing.Drawing2D.GraphicsPath
     $r = 12 # диаметр скругления (radius 6 * 2)
@@ -40,7 +48,7 @@ try {
     $bgBrush.Dispose()
 
     if (Test-Path $outputPng) {
-        Write-Host "Success! Saved 32x32 icon to: $outputPng" -ForegroundColor Green
+        Write-Host "Success! Saved ${size}x${size} icon (Scale = $Scale) to: $outputPng" -ForegroundColor Green
     }
 } finally {
     $g.Dispose()

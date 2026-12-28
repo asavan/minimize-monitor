@@ -48,3 +48,11 @@ Ctrl+Alt+M
 ```
 
 Examples: `Alt+Q`, `Ctrl+Shift+Z`, `Alt+F1`, `Ctrl+Oemtilde`.
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Generate-AppIcon.ps1
+```
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\Generate-AppIcon.ps1 -Scale 2
+```
