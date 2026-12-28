@@ -2,7 +2,7 @@ Add-Type -AssemblyName System.Drawing
 
 $outputPng = Join-Path $PSScriptRoot "app_icon.png"
 
-$bmp = New-Object System.Drawing.Bitmap(64, 64)
+$bmp = New-Object System.Drawing.Bitmap(32, 32)
 $g = [System.Drawing.Graphics]::FromImage($bmp)
 
 try {
@@ -10,26 +10,26 @@ try {
     $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
     $g.Clear([System.Drawing.Color]::Transparent)
 
-    # Синий скруглённый фон (масштаб x2 от 32x32)
+    # Синий скруглённый фон (оригинальный размер 32x32)
     $bgBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(0, 120, 215))
     $gp = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $r = 24 # диаметр скругления (radius 12 * 2)
-    $gp.AddArc(2, 2, $r, $r, 180, 90)
-    $gp.AddArc(62 - $r, 2, $r, $r, 270, 90)
-    $gp.AddArc(62 - $r, 62 - $r, $r, $r, 0, 90)
-    $gp.AddArc(2, 62 - $r, $r, $r, 90, 90)
+    $r = 12 # диаметр скругления (radius 6 * 2)
+    $gp.AddArc(1, 1, $r, $r, 180, 90)
+    $gp.AddArc(31 - $r, 1, $r, $r, 270, 90)
+    $gp.AddArc(31 - $r, 31 - $r, $r, $r, 0, 90)
+    $gp.AddArc(1, 31 - $r, $r, $r, 90, 90)
     $gp.CloseFigure()
     $g.FillPath($bgBrush, $gp)
 
     # Рамка и подставка монитора
-    $whitePen = New-Object System.Drawing.Pen([System.Drawing.Color]::White, 4.4)
-    $g.DrawRectangle($whitePen, 12, 12, 40, 28)
-    $g.DrawLine($whitePen, 32, 40, 32, 50)
-    $g.DrawLine($whitePen, 22, 50, 42, 50)
+    $whitePen = New-Object System.Drawing.Pen([System.Drawing.Color]::White, 2.2)
+    $g.DrawRectangle($whitePen, 6, 6, 20, 14)
+    $g.DrawLine($whitePen, 16, 20, 16, 25)
+    $g.DrawLine($whitePen, 11, 25, 21, 25)
 
     # Линия свёрнутого окна
-    $dashPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(140, 220, 255), 4.4)
-    $g.DrawLine($dashPen, 20, 32, 44, 32)
+    $dashPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(140, 220, 255), 2.2)
+    $g.DrawLine($dashPen, 10, 16, 22, 16)
 
     # Сохраняем в PNG
     $bmp.Save($outputPng, [System.Drawing.Imaging.ImageFormat]::Png)
@@ -40,7 +40,7 @@ try {
     $bgBrush.Dispose()
 
     if (Test-Path $outputPng) {
-        Write-Host "Success! Saved 64x64 icon to: $outputPng" -ForegroundColor Green
+        Write-Host "Success! Saved 32x32 icon to: $outputPng" -ForegroundColor Green
     }
 } finally {
     $g.Dispose()
