@@ -1,68 +1,111 @@
 ﻿Add-Type -AssemblyName System.Drawing
 
-$tempIco = Join-Path $PSScriptRoot "temp_app_icon.ico"
+$customPng = Join-Path $PSScriptRoot "app_icon.png"
+$customIco = Join-Path $PSScriptRoot "app_icon.ico"
+$tempIco   = Join-Path $PSScriptRoot "temp_app_icon.ico"
 $outputExe = Join-Path $PSScriptRoot "MinimizeMonitor.exe"
 
-# 1. Генерируем качественный 32-bit .ico файл для ресурсов .exe
-function New-MonitorIcoFile {
-    param([string]$Path)
+# Упаковщик любого Bitmap в 32-bit ICO (PNG внутри контейнера ICO)
+function Save-BitmapAsIco {
+    param(
+        [System.Drawing.Bitmap]$Bitmap,
+        [string]$OutPath
+    )
 
-    $bmp = New-Object System.Drawing.Bitmap(32, 32)
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-    $g.Clear([System.Drawing.Color]::Transparent)
-
-    # Синий фон со скруглёнными углами
-    $bgBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(0, 120, 215))
-    $gp = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $r = 12 # radius * 2 (6 * 2)
-    $gp.AddArc(1, 1, $r, $r, 180, 90)
-    $gp.AddArc(31 - $r, 1, $r, $r, 270, 90)
-    $gp.AddArc(31 - $r, 31 - $r, $r, $r, 0, 90)
-    $gp.AddArc(1, 31 - $r, $r, $r, 90, 90)
-    $gp.CloseFigure()
-    $g.FillPath($bgBrush, $gp)
-
-    # Рамка и подставка монитора
-    $whitePen = New-Object System.Drawing.Pen([System.Drawing.Color]::White, 2.2)
-    $g.DrawRectangle($whitePen, 6, 6, 20, 14)
-    $g.DrawLine($whitePen, 16, 20, 16, 25)
-    $g.DrawLine($whitePen, 11, 25, 21, 25)
-
-    # Линия свёрнутого окна
-    $dashPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(140, 220, 255), 2.2)
-    $g.DrawLine($dashPen, 10, 16, 22, 16)
-
-    # Сохраняем Bitmap в PNG в памяти
     $pngStream = New-Object System.IO.MemoryStream
-    $bmp.Save($pngStream, [System.Drawing.Imaging.ImageFormat]::Png)
+    $Bitmap.Save($pngStream, [System.Drawing.Imaging.ImageFormat]::Png)
     $pngBytes = $pngStream.ToArray()
 
-    # Упаковываем PNG внутрь стандартного контейнера ICO
-    $fs = [System.IO.File]::Create($Path)
+    $w = if ($Bitmap.Width -ge 256) { 0 } else { [byte]$Bitmap.Width }
+    $h = if ($Bitmap.Height -ge 256) { 0 } else { [byte]$Bitmap.Height }
+
+    $fs = [System.IO.File]::Create($OutPath)
     $bw = New-Object System.IO.BinaryWriter($fs)
-    $bw.Write([uint16]0)               # Reserved
-    $bw.Write([uint16]1)               # Type: 1 = Icon
-    $bw.Write([uint16]1)               # Image count: 1
-    $bw.Write([byte]32)                # Width: 32
-    $bw.Write([byte]32)                # Height: 32
-    $bw.Write([byte]0)                 # Color palette: 0
-    $bw.Write([byte]0)                 # Reserved
-    $bw.Write([uint16]1)               # Color planes
-    $bw.Write([uint16]32)              # Bits per pixel
-    $bw.Write([uint32]$pngBytes.Length)# Image size in bytes
-    $bw.Write([uint32]22)              # Offset (6 + 16 = 22)
+    $bw.Write([uint16]0)                # Reserved
+    $bw.Write([uint16]1)                # Type: 1 = Icon
+    $bw.Write([uint16]1)                # Image count: 1
+    $bw.Write([byte]$w)                 # Width
+    $bw.Write([byte]$h)                 # Height
+    $bw.Write([byte]0)                  # Color palette
+    $bw.Write([byte]0)                  # Reserved
+    $bw.Write([uint16]1)                # Color planes
+    $bw.Write([uint16]32)               # Bits per pixel
+    $bw.Write([uint32]$pngBytes.Length) # Image size in bytes
+    $bw.Write([uint32]22)               # Offset (6 + 16 = 22)
     $bw.Write($pngBytes)
 
     $bw.Close()
     $fs.Close()
     $pngStream.Dispose()
-    $dashPen.Dispose()
-    $whitePen.Dispose()
-    $gp.Dispose()
-    $bgBrush.Dispose()
-    $g.Dispose()
-    $bmp.Dispose()
+}
+
+# Конвертация пользовательского PNG в ICO
+function Convert-PngToIco {
+    param(
+        [string]$PngPath,
+        [string]$OutPath
+    )
+
+    $srcImg = [System.Drawing.Image]::FromFile($PngPath)
+    try {
+        # Приводим к 64x64 для хорошего качества и в трее, и в Проводнике
+        $bmp = New-Object System.Drawing.Bitmap(64, 64)
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        try {
+            $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+            $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
+            $g.Clear([System.Drawing.Color]::Transparent)
+            $g.DrawImage($srcImg, 0, 0, 64, 64)
+
+            Save-BitmapAsIco -Bitmap $bmp -OutPath $OutPath
+        } finally {
+            $g.Dispose()
+            $bmp.Dispose()
+        }
+    } finally {
+        $srcImg.Dispose()
+    }
+}
+
+# Генерация стандартной программной иконки монитора
+function New-DefaultMonitorIco {
+    param([string]$OutPath)
+
+    $bmp = New-Object System.Drawing.Bitmap(32, 32)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    try {
+        $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+        $g.Clear([System.Drawing.Color]::Transparent)
+
+        $bgBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(0, 120, 215))
+        $gp = New-Object System.Drawing.Drawing2D.GraphicsPath
+        $r = 12
+        $gp.AddArc(1, 1, $r, $r, 180, 90)
+        $gp.AddArc(31 - $r, 1, $r, $r, 270, 90)
+        $gp.AddArc(31 - $r, 31 - $r, $r, $r, 0, 90)
+        $gp.AddArc(1, 31 - $r, $r, $r, 90, 90)
+        $gp.CloseFigure()
+        $g.FillPath($bgBrush, $gp)
+
+        $whitePen = New-Object System.Drawing.Pen([System.Drawing.Color]::White, 2.2)
+        $g.DrawRectangle($whitePen, 6, 6, 20, 14)
+        $g.DrawLine($whitePen, 16, 20, 16, 25)
+        $g.DrawLine($whitePen, 11, 25, 21, 25)
+
+        $dashPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(140, 220, 255), 2.2)
+        $g.DrawLine($dashPen, 10, 16, 22, 16)
+
+        Save-BitmapAsIco -Bitmap $bmp -OutPath $OutPath
+
+        $dashPen.Dispose()
+        $whitePen.Dispose()
+        $gp.Dispose()
+        $bgBrush.Dispose()
+    } finally {
+        $g.Dispose()
+        $bmp.Dispose()
+    }
 }
 
 $sourceCode = @"
@@ -180,7 +223,6 @@ namespace MinimizeActiveMonitor
             configPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "hotkey.txt");
             config = HotkeyConfig.Load(configPath);
 
-            // Берем иконку напрямую из ресурсов самого .exe файла
             appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
 
             ContextMenuStrip menu = new ContextMenuStrip();
@@ -479,14 +521,28 @@ if (Test-Path $outputExe) {
     }
 }
 
+$iconToUse = $null
+$iconSourceLabel = ""
+
 try {
-    New-MonitorIcoFile -Path $tempIco
+    if (Test-Path $customPng) {
+        Convert-PngToIco -PngPath $customPng -OutPath $tempIco
+        $iconToUse = $tempIco
+        $iconSourceLabel = "custom PNG (app_icon.png)"
+    } elseif (Test-Path $customIco) {
+        $iconToUse = $customIco
+        $iconSourceLabel = "custom ICO (app_icon.ico)"
+    } else {
+        New-DefaultMonitorIco -OutPath $tempIco
+        $iconToUse = $tempIco
+        $iconSourceLabel = "built-in generated icon"
+    }
 
     $compilerParams = New-Object System.CodeDom.Compiler.CompilerParameters
     $compilerParams.GenerateExecutable = $true
     $compilerParams.OutputAssembly = $outputExe
-    $compilerParams.CompilerOptions = "/target:winexe /optimize /win32icon:`"$tempIco`""
-    $compilerParams.ReferencedAssemblies.AddRange(@("System.dll", "System.Drawing.dll", "System.Windows.Forms.dll", "System.Core.dll"))
+    $compilerParams.CompilerOptions = "/target:winexe /optimize /win32icon:`"$iconToUse`""
+    $compilerParams.ReferencedAssemblies.AddRange(@("System.dll", "System.Core.dll", "System.Drawing.dll", "System.Windows.Forms.dll"))
 
     $provider = New-Object Microsoft.CSharp.CSharpCodeProvider
     $results = $provider.CompileAssemblyFromSource($compilerParams, $sourceCode)
@@ -497,13 +553,13 @@ try {
             Write-Host $err.ErrorText -ForegroundColor Yellow
         }
     } elseif (Test-Path $outputExe) {
-        Write-Host "Success! Built with embedded icon: $outputExe" -ForegroundColor Green
+        Write-Host "Success! Built $outputExe using $iconSourceLabel." -ForegroundColor Green
     }
 } catch {
     Write-Host "Error:" -ForegroundColor Red
     Write-Host $_.Exception.Message -ForegroundColor Yellow
 } finally {
     if (Test-Path $tempIco) {
-        ## Remove-Item $tempIco -Force -ErrorAction SilentlyContinue
+        Remove-Item $tempIco -Force -ErrorAction SilentlyContinue
     }
 }
