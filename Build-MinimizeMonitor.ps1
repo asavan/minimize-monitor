@@ -1,9 +1,75 @@
-﻿$sourceCode = @"
+﻿Add-Type -AssemblyName System.Drawing
+
+$tempIco = Join-Path $PSScriptRoot "temp_app_icon.ico"
+$outputExe = Join-Path $PSScriptRoot "MinimizeMonitor.exe"
+
+# 1. Генерируем качественный 32-bit .ico файл для ресурсов .exe
+function New-MonitorIcoFile {
+    param([string]$Path)
+
+    $bmp = New-Object System.Drawing.Bitmap(32, 32)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
+    $g.Clear([System.Drawing.Color]::Transparent)
+
+    # Синий фон со скруглёнными углами
+    $bgBrush = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(0, 120, 215))
+    $gp = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $r = 12 # radius * 2 (6 * 2)
+    $gp.AddArc(1, 1, $r, $r, 180, 90)
+    $gp.AddArc(31 - $r, 1, $r, $r, 270, 90)
+    $gp.AddArc(31 - $r, 31 - $r, $r, $r, 0, 90)
+    $gp.AddArc(1, 31 - $r, $r, $r, 90, 90)
+    $gp.CloseFigure()
+    $g.FillPath($bgBrush, $gp)
+
+    # Рамка и подставка монитора
+    $whitePen = New-Object System.Drawing.Pen([System.Drawing.Color]::White, 2.2)
+    $g.DrawRectangle($whitePen, 6, 6, 20, 14)
+    $g.DrawLine($whitePen, 16, 20, 16, 25)
+    $g.DrawLine($whitePen, 11, 25, 21, 25)
+
+    # Линия свёрнутого окна
+    $dashPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(140, 220, 255), 2.2)
+    $g.DrawLine($dashPen, 10, 16, 22, 16)
+
+    # Сохраняем Bitmap в PNG в памяти
+    $pngStream = New-Object System.IO.MemoryStream
+    $bmp.Save($pngStream, [System.Drawing.Imaging.ImageFormat]::Png)
+    $pngBytes = $pngStream.ToArray()
+
+    # Упаковываем PNG внутрь стандартного контейнера ICO
+    $fs = [System.IO.File]::Create($Path)
+    $bw = New-Object System.IO.BinaryWriter($fs)
+    $bw.Write([uint16]0)               # Reserved
+    $bw.Write([uint16]1)               # Type: 1 = Icon
+    $bw.Write([uint16]1)               # Image count: 1
+    $bw.Write([byte]32)                # Width: 32
+    $bw.Write([byte]32)                # Height: 32
+    $bw.Write([byte]0)                 # Color palette: 0
+    $bw.Write([byte]0)                 # Reserved
+    $bw.Write([uint16]1)               # Color planes
+    $bw.Write([uint16]32)              # Bits per pixel
+    $bw.Write([uint32]$pngBytes.Length)# Image size in bytes
+    $bw.Write([uint32]22)              # Offset (6 + 16 = 22)
+    $bw.Write($pngBytes)
+
+    $bw.Close()
+    $fs.Close()
+    $pngStream.Dispose()
+    $dashPen.Dispose()
+    $whitePen.Dispose()
+    $gp.Dispose()
+    $bgBrush.Dispose()
+    $g.Dispose()
+    $bmp.Dispose()
+}
+
+$sourceCode = @"
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
-using System.Drawing.Drawing2D;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -109,15 +175,13 @@ namespace MinimizeActiveMonitor
         private ToolStripMenuItem toggleItem;
         private string configPath;
 
-        [DllImport("user32.dll", SetLastError = true)]
-        private static extern bool DestroyIcon(IntPtr hIcon);
-
         public TrayAppContext()
         {
             configPath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "hotkey.txt");
             config = HotkeyConfig.Load(configPath);
 
-            appIcon = CreateMonitorIcon();
+            // Берем иконку напрямую из ресурсов самого .exe файла
+            appIcon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
 
             ContextMenuStrip menu = new ContextMenuStrip();
 
@@ -182,54 +246,8 @@ namespace MinimizeActiveMonitor
             keyboardHook.Uninstall();
             trayIcon.Visible = false;
             trayIcon.Dispose();
-            appIcon.Dispose();
+            if (appIcon != null) appIcon.Dispose();
             Application.Exit();
-        }
-
-        private Icon CreateMonitorIcon()
-        {
-            using (Bitmap bmp = new Bitmap(32, 32))
-            using (Graphics g = Graphics.FromImage(bmp))
-            {
-                g.SmoothingMode = SmoothingMode.AntiAlias;
-                g.Clear(Color.Transparent);
-
-                using (Brush bgBrush = new SolidBrush(Color.FromArgb(0, 120, 215)))
-                using (GraphicsPath path = RoundedRect(new Rectangle(1, 1, 30, 30), 6))
-                {
-                    g.FillPath(bgBrush, path);
-                }
-
-                using (Pen whitePen = new Pen(Color.White, 2.2f))
-                {
-                    g.DrawRectangle(whitePen, 6, 6, 20, 14);
-                    g.DrawLine(whitePen, 16, 20, 16, 25);
-                    g.DrawLine(whitePen, 11, 25, 21, 25);
-                }
-
-                using (Pen dashPen = new Pen(Color.FromArgb(140, 220, 255), 2.2f))
-                {
-                    g.DrawLine(dashPen, 10, 16, 22, 16);
-                }
-
-                IntPtr hIcon = bmp.GetHicon();
-                Icon icon = Icon.FromHandle(hIcon);
-                Icon cloned = (Icon)icon.Clone();
-                DestroyIcon(hIcon);
-                return cloned;
-            }
-        }
-
-        private GraphicsPath RoundedRect(Rectangle bounds, int radius)
-        {
-            int d = radius * 2;
-            GraphicsPath path = new GraphicsPath();
-            path.AddArc(bounds.X, bounds.Y, d, d, 180, 90);
-            path.AddArc(bounds.Right - d, bounds.Y, d, d, 270, 90);
-            path.AddArc(bounds.Right - d, bounds.Bottom - d, d, d, 0, 90);
-            path.AddArc(bounds.X, bounds.Bottom - d, d, d, 90, 90);
-            path.CloseFigure();
-            return path;
         }
     }
 
@@ -452,8 +470,6 @@ namespace MinimizeActiveMonitor
 }
 "@
 
-$outputExe = Join-Path $PSScriptRoot "MinimizeMonitor.exe"
-
 if (Test-Path $outputExe) {
     try {
         Remove-Item $outputExe -Force -ErrorAction Stop
@@ -464,18 +480,30 @@ if (Test-Path $outputExe) {
 }
 
 try {
-    Add-Type -TypeDefinition $sourceCode `
-        -OutputAssembly $outputExe `
-        -OutputType WindowsApplication `
-        -ReferencedAssemblies System.Windows.Forms, System.Drawing `
-        -ErrorAction Stop
+    New-MonitorIcoFile -Path $tempIco
 
-    if (Test-Path $outputExe) {
-        Write-Host "Success! Built: $outputExe" -ForegroundColor Green
-    } else {
-        Write-Host "Error: Compilation finished, but output file was not found." -ForegroundColor Red
+    $compilerParams = New-Object System.CodeDom.Compiler.CompilerParameters
+    $compilerParams.GenerateExecutable = $true
+    $compilerParams.OutputAssembly = $outputExe
+    $compilerParams.CompilerOptions = "/target:winexe /optimize /win32icon:`"$tempIco`""
+    $compilerParams.ReferencedAssemblies.AddRange(@("System.dll", "System.Drawing.dll", "System.Windows.Forms.dll", "System.Core.dll"))
+
+    $provider = New-Object Microsoft.CSharp.CSharpCodeProvider
+    $results = $provider.CompileAssemblyFromSource($compilerParams, $sourceCode)
+
+    if ($results.Errors.HasErrors) {
+        Write-Host "Compilation error:" -ForegroundColor Red
+        foreach ($err in $results.Errors) {
+            Write-Host $err.ErrorText -ForegroundColor Yellow
+        }
+    } elseif (Test-Path $outputExe) {
+        Write-Host "Success! Built with embedded icon: $outputExe" -ForegroundColor Green
     }
 } catch {
-    Write-Host "Compilation error:" -ForegroundColor Red
+    Write-Host "Error:" -ForegroundColor Red
     Write-Host $_.Exception.Message -ForegroundColor Yellow
+} finally {
+    if (Test-Path $tempIco) {
+        ## Remove-Item $tempIco -Force -ErrorAction SilentlyContinue
+    }
 }
