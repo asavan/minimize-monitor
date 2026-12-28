@@ -24,8 +24,8 @@ function Save-BitmapAsIco {
     $bw.Write([uint16]0)                # Reserved
     $bw.Write([uint16]1)                # Type: 1 = Icon
     $bw.Write([uint16]1)                # Image count: 1
-    $bw.Write([byte]$w)                 # Width
-    $bw.Write([byte]$h)                 # Height
+    $bw.Write([byte]$w)                 # Width (32)
+    $bw.Write([byte]$h)                 # Height (32)
     $bw.Write([byte]0)                  # Color palette
     $bw.Write([byte]0)                  # Reserved
     $bw.Write([uint16]1)                # Color planes
@@ -39,7 +39,7 @@ function Save-BitmapAsIco {
     $pngStream.Dispose()
 }
 
-# Конвертация пользовательского PNG в ICO
+# Конвертация пользовательского PNG в 32x32 ICO
 function Convert-PngToIco {
     param(
         [string]$PngPath,
@@ -48,15 +48,14 @@ function Convert-PngToIco {
 
     $srcImg = [System.Drawing.Image]::FromFile($PngPath)
     try {
-        # Приводим к 64x64 для хорошего качества и в трее, и в Проводнике
-        $bmp = New-Object System.Drawing.Bitmap(64, 64)
+        $bmp = New-Object System.Drawing.Bitmap(32, 32)
         $g = [System.Drawing.Graphics]::FromImage($bmp)
         try {
             $g.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
             $g.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
             $g.PixelOffsetMode = [System.Drawing.Drawing2D.PixelOffsetMode]::HighQuality
             $g.Clear([System.Drawing.Color]::Transparent)
-            $g.DrawImage($srcImg, 0, 0, 64, 64)
+            $g.DrawImage($srcImg, 0, 0, 32, 32)
 
             Save-BitmapAsIco -Bitmap $bmp -OutPath $OutPath
         } finally {
@@ -68,7 +67,7 @@ function Convert-PngToIco {
     }
 }
 
-# Генерация стандартной программной иконки монитора
+# Генерация стандартной программной иконки монитора 32x32
 function New-DefaultMonitorIco {
     param([string]$OutPath)
 
