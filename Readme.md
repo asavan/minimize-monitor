@@ -1,4 +1,4 @@
-# MinimizeMonitor
+# ![MinimizeMonitor](app_icon.png) MinimizeMonitor
 
 A lightweight, portable Windows system tray utility that minimizes and restores windows strictly on the active monitor (the display where the mouse cursor is currently located).
 
