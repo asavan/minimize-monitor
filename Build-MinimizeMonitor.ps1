@@ -403,6 +403,21 @@ namespace MinimizeActiveMonitor
         private static extern bool SetForegroundWindow(IntPtr hWnd);
 
         [DllImport("user32.dll")]
+        private static extern bool BringWindowToTop(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("kernel32.dll")]
+        private static extern uint GetCurrentThreadId();
+
+        [DllImport("user32.dll")]
+        private static extern bool AttachThreadInput(uint idAttach, uint idAttachTo, bool fAttach);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int X, int Y, int cx, int cy, uint uFlags);
+
+        [DllImport("user32.dll")]
         private static extern IntPtr GetShellWindow();
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
@@ -420,12 +435,18 @@ namespace MinimizeActiveMonitor
 
         private const int SW_SHOWNOACTIVATE = 4;
         private const int SW_MINIMIZE = 6;
+        private const int SW_RESTORE = 9;
         private const uint MONITOR_DEFAULTTONEAREST = 2;
         private const int DWMWA_CLOAKED = 14;
         private const int GWL_STYLE = -16;
         private const int GWL_EXSTYLE = -20;
         private const long WS_MINIMIZEBOX = 0x00020000L;
         private const long WS_EX_TOOLWINDOW = 0x00000080L;
+
+        private static readonly IntPtr HWND_TOP = IntPtr.Zero;
+        private const uint SWP_NOMOVE = 0x0002;
+        private const uint SWP_NOSIZE = 0x0001;
+        private const uint SWP_NOACTIVATE = 0x0010;
 
         private static readonly HashSet<string> IgnoredClasses = new HashSet<string>
         {
@@ -441,6 +462,38 @@ namespace MinimizeActiveMonitor
 
         private static List<IntPtr> lastMinimizedWindows = new List<IntPtr>();
         private static IntPtr lastTopWindow = IntPtr.Zero;
+
+        private static void ForceForegroundWindow(IntPtr targetHwnd)
+        {
+            if (targetHwnd == IntPtr.Zero || !IsWindow(targetHwnd)) return;
+
+            IntPtr fgHwnd = GetForegroundWindow();
+            uint dummyPid;
+            uint currentThread = GetCurrentThreadId();
+            uint fgThread = fgHwnd != IntPtr.Zero ? GetWindowThreadProcessId(fgHwnd, out dummyPid) : 0;
+            uint targetThread = GetWindowThreadProcessId(targetHwnd, out dummyPid);
+
+            bool attachedFg = false;
+            bool attachedTarget = false;
+
+            try
+            {
+                if (fgThread != 0 && fgThread != currentThread)
+                    attachedFg = AttachThreadInput(currentThread, fgThread, true);
+                if (targetThread != 0 && targetThread != currentThread && targetThread != fgThread)
+                    attachedTarget = AttachThreadInput(currentThread, targetThread, true);
+
+                BringWindowToTop(targetHwnd);
+                SetForegroundWindow(targetHwnd);
+            }
+            finally
+            {
+                if (attachedTarget)
+                    AttachThreadInput(currentThread, targetThread, false);
+                if (attachedFg)
+                    AttachThreadInput(currentThread, fgThread, false);
+            }
+        }
 
         private static IntPtr GetActiveMonitor()
         {
@@ -477,19 +530,29 @@ namespace MinimizeActiveMonitor
             {
                 bool anyRestored = false;
 
+                // 1. Сначала разворачиваем все фоновые окна снизу вверх и выстраиваем их Z-order
                 for (int i = lastMinimizedWindows.Count - 1; i >= 0; i--)
                 {
                     IntPtr hWnd = lastMinimizedWindows[i];
+                    if (hWnd == lastTopWindow) continue;
+
                     if (IsWindow(hWnd) && IsIconic(hWnd))
                     {
                         ShowWindow(hWnd, SW_SHOWNOACTIVATE);
+                        SetWindowPos(hWnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
                         anyRestored = true;
                     }
                 }
 
-                if (anyRestored && lastTopWindow != IntPtr.Zero && IsWindow(lastTopWindow))
+                // 2. Самым последним разворачиваем исходное активное окно и принудительно передаём ему фокус
+                if (lastTopWindow != IntPtr.Zero && IsWindow(lastTopWindow))
                 {
-                    SetForegroundWindow(lastTopWindow);
+                    if (IsIconic(lastTopWindow))
+                    {
+                        ShowWindow(lastTopWindow, SW_RESTORE);
+                        anyRestored = true;
+                    }
+                    ForceForegroundWindow(lastTopWindow);
                 }
 
                 lastMinimizedWindows.Clear();
@@ -521,7 +584,7 @@ namespace MinimizeActiveMonitor
                 }
                 if (desktopWnd != IntPtr.Zero)
                 {
-                    SetForegroundWindow(desktopWnd);
+                    ForceForegroundWindow(desktopWnd);
                 }
             }
         }
