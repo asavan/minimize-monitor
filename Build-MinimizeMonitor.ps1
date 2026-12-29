@@ -5,7 +5,6 @@ $customIco = Join-Path $PSScriptRoot "app_icon.ico"
 $tempIco   = Join-Path $PSScriptRoot "temp_app_icon.ico"
 $outputExe = Join-Path $PSScriptRoot "MinimizeMonitor.exe"
 
-# Упаковщик любого Bitmap в 32-bit ICO (PNG внутри контейнера ICO)
 function Save-BitmapAsIco {
     param(
         [System.Drawing.Bitmap]$Bitmap,
@@ -21,17 +20,17 @@ function Save-BitmapAsIco {
 
     $fs = [System.IO.File]::Create($OutPath)
     $bw = New-Object System.IO.BinaryWriter($fs)
-    $bw.Write([uint16]0)                # Reserved
-    $bw.Write([uint16]1)                # Type: 1 = Icon
-    $bw.Write([uint16]1)                # Image count: 1
-    $bw.Write([byte]$w)                 # Width (32)
-    $bw.Write([byte]$h)                 # Height (32)
-    $bw.Write([byte]0)                  # Color palette
-    $bw.Write([byte]0)                  # Reserved
-    $bw.Write([uint16]1)                # Color planes
-    $bw.Write([uint16]32)               # Bits per pixel
-    $bw.Write([uint32]$pngBytes.Length) # Image size in bytes
-    $bw.Write([uint32]22)               # Offset (6 + 16 = 22)
+    $bw.Write([uint16]0)
+    $bw.Write([uint16]1)
+    $bw.Write([uint16]1)
+    $bw.Write([byte]$w)
+    $bw.Write([byte]$h)
+    $bw.Write([byte]0)
+    $bw.Write([byte]0)
+    $bw.Write([uint16]1)
+    $bw.Write([uint16]32)
+    $bw.Write([uint32]$pngBytes.Length)
+    $bw.Write([uint32]22)
     $bw.Write($pngBytes)
 
     $bw.Close()
@@ -39,7 +38,6 @@ function Save-BitmapAsIco {
     $pngStream.Dispose()
 }
 
-# Конвертация пользовательского PNG в 32x32 ICO
 function Convert-PngToIco {
     param(
         [string]$PngPath,
@@ -67,7 +65,6 @@ function Convert-PngToIco {
     }
 }
 
-# Генерация стандартной программной иконки монитора 32x32
 function New-DefaultMonitorIco {
     param([string]$OutPath)
 
@@ -227,7 +224,7 @@ namespace MinimizeActiveMonitor
             ContextMenuStrip menu = new ContextMenuStrip();
 
             toggleItem = new ToolStripMenuItem("Minimize / restore windows (" + config.DisplayText + ")");
-            toggleItem.Click += (s, e) => WindowMinimizer.ToggleOnCursorMonitor();
+            toggleItem.Click += (s, e) => WindowMinimizer.ToggleOnActiveMonitor();
 
             ToolStripMenuItem editConfigItem = new ToolStripMenuItem("Configure hotkey (hotkey.txt)");
             editConfigItem.Click += (s, e) =>
@@ -260,7 +257,7 @@ namespace MinimizeActiveMonitor
                 Visible = true
             };
 
-            trayIcon.DoubleClick += (s, e) => WindowMinimizer.ToggleOnCursorMonitor();
+            trayIcon.DoubleClick += (s, e) => WindowMinimizer.ToggleOnActiveMonitor();
 
             keyboardHook = new GlobalKeyboardHook();
             keyboardHook.KeyPressed += OnGlobalKeyPressed;
@@ -278,7 +275,7 @@ namespace MinimizeActiveMonitor
         {
             if (ctrl == config.Ctrl && alt == config.Alt && shift == config.Shift && key == config.Key)
             {
-                WindowMinimizer.ToggleOnCursorMonitor();
+                WindowMinimizer.ToggleOnActiveMonitor();
             }
         }
 
@@ -385,6 +382,9 @@ namespace MinimizeActiveMonitor
         private static extern int GetWindowLong(IntPtr hWnd, int nIndex);
 
         [DllImport("user32.dll")]
+        private static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
+
+        [DllImport("user32.dll")]
         private static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
 
         [DllImport("user32.dll")]
@@ -396,6 +396,18 @@ namespace MinimizeActiveMonitor
         [DllImport("user32.dll")]
         private static extern bool GetCursorPos(out POINT lpPoint);
 
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetShellWindow();
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr FindWindow(string lpClassName, string lpWindowName);
+
         [DllImport("dwmapi.dll")]
         private static extern int DwmGetWindowAttribute(IntPtr hwnd, int dwAttribute, out int pvAttribute, int cbAttribute);
 
@@ -406,8 +418,8 @@ namespace MinimizeActiveMonitor
             public int Y;
         }
 
+        private const int SW_SHOWNOACTIVATE = 4;
         private const int SW_MINIMIZE = 6;
-        private const int SW_RESTORE = 9;
         private const uint MONITOR_DEFAULTTONEAREST = 2;
         private const int DWMWA_CLOAKED = 14;
         private const int GWL_STYLE = -16;
@@ -428,49 +440,89 @@ namespace MinimizeActiveMonitor
         };
 
         private static List<IntPtr> lastMinimizedWindows = new List<IntPtr>();
-        private static IntPtr lastTargetMonitor = IntPtr.Zero;
+        private static IntPtr lastTopWindow = IntPtr.Zero;
 
-        public static void ToggleOnCursorMonitor()
+        private static IntPtr GetActiveMonitor()
         {
-            POINT pt;
-            if (!GetCursorPos(out pt)) return;
+            IntPtr fg = GetForegroundWindow();
+            if (fg != IntPtr.Zero && IsWindow(fg) && IsWindowVisible(fg) && !IsIconic(fg))
+            {
+                var sb = new System.Text.StringBuilder(256);
+                GetClassName(fg, sb, sb.Capacity);
+                string cls = sb.ToString();
 
-            IntPtr currentMonitor = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+                if (!IgnoredClasses.Contains(cls))
+                {
+                    return MonitorFromWindow(fg, MONITOR_DEFAULTTONEAREST);
+                }
+            }
+
+            POINT pt;
+            if (GetCursorPos(out pt))
+            {
+                return MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST);
+            }
+
+            return IntPtr.Zero;
+        }
+
+        public static void ToggleOnActiveMonitor()
+        {
+            IntPtr currentMonitor = GetActiveMonitor();
+            if (currentMonitor == IntPtr.Zero) return;
 
             List<IntPtr> windowsToMinimize = GetMinimizableWindows(currentMonitor);
 
-            if (windowsToMinimize.Count == 0 && lastTargetMonitor == currentMonitor && lastMinimizedWindows.Count > 0)
+            if (windowsToMinimize.Count == 0 && lastMinimizedWindows.Count > 0)
             {
                 bool anyRestored = false;
+
                 for (int i = lastMinimizedWindows.Count - 1; i >= 0; i--)
                 {
                     IntPtr hWnd = lastMinimizedWindows[i];
                     if (IsWindow(hWnd) && IsIconic(hWnd))
                     {
-                        ShowWindowAsync(hWnd, SW_RESTORE);
+                        ShowWindow(hWnd, SW_SHOWNOACTIVATE);
                         anyRestored = true;
                     }
                 }
 
+                if (anyRestored && lastTopWindow != IntPtr.Zero && IsWindow(lastTopWindow))
+                {
+                    SetForegroundWindow(lastTopWindow);
+                }
+
                 lastMinimizedWindows.Clear();
-                lastTargetMonitor = IntPtr.Zero;
+                lastTopWindow = IntPtr.Zero;
 
                 if (anyRestored) return;
             }
 
             lastMinimizedWindows.Clear();
+            lastTopWindow = IntPtr.Zero;
+
             if (windowsToMinimize.Count > 0)
             {
-                lastTargetMonitor = currentMonitor;
+                IntPtr fg = GetForegroundWindow();
+                lastTopWindow = (fg != IntPtr.Zero && windowsToMinimize.Contains(fg))
+                    ? fg
+                    : windowsToMinimize[0];
+
                 foreach (IntPtr hWnd in windowsToMinimize)
                 {
                     ShowWindowAsync(hWnd, SW_MINIMIZE);
                     lastMinimizedWindows.Add(hWnd);
                 }
-            }
-            else
-            {
-                lastTargetMonitor = IntPtr.Zero;
+
+                IntPtr desktopWnd = GetShellWindow();
+                if (desktopWnd == IntPtr.Zero)
+                {
+                    desktopWnd = FindWindow("Progman", null);
+                }
+                if (desktopWnd != IntPtr.Zero)
+                {
+                    SetForegroundWindow(desktopWnd);
+                }
             }
         }
 
